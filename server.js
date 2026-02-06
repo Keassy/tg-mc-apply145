@@ -1,8 +1,10 @@
-// server.js
+// server.js (без БД, сохранение в файл — идеально для Render)
 const express = require("express");
 const cors = require("cors");
 const crypto = require("crypto");
-const sqlite3 = require("sqlite3").verbose();
+const fs = require("fs");
+const fsp = require("fs/promises");
+const path = require("path");
 
 // Node 18+ обычно имеет fetch, но на всякий случай:
 const fetch =
@@ -16,6 +18,13 @@ app.use(express.json());
 const BOT_TOKEN = process.env.BOT_TOKEN; // токен бота из BotFather
 const ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID; // твой TG id (число)
 const PORT = process.env.PORT || 3000;
+
+// Папка для данных
+const DATA_DIR = path.join(process.cwd(), "data");
+const APPS_FILE = path.join(DATA_DIR, "applications.jsonl");
+
+// Создаём папку data если её нет
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 // ===== Telegram WebApp initData verify =====
 function verifyTelegramWebAppInitData(initData, botToken) {
@@ -31,13 +40,11 @@ function verifyTelegramWebAppInitData(initData, botToken) {
 
   const dataCheckString = pairs.map(([k, v]) => `${k}=${v}`).join("\n");
 
-  // secret_key = HMAC_SHA256("WebAppData", bot_token)
   const secretKey = crypto
     .createHmac("sha256", "WebAppData")
     .update(botToken)
     .digest();
 
-  // calculated_hash = HMAC_SHA256(secret_key, data_check_string)
   const calculatedHash = crypto
     .createHmac("sha256", secretKey)
     .update(dataCheckString)
@@ -61,24 +68,16 @@ function verifyTelegramWebAppInitData(initData, botToken) {
   return { ok: true, user, auth_date: params.get("auth_date") };
 }
 
-// ===== SQLite DB =====
-const db = new sqlite3.Database("data.sqlite");
-
-db.serialize(() => {
-  db.run(`
-    CREATE TABLE IF NOT EXISTS applications (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      created_at TEXT NOT NULL,
-      tg_user_id INTEGER NOT NULL,
-      tg_username TEXT,
-      tg_name TEXT,
-      nickname TEXT NOT NULL,
-      age INTEGER NOT NULL,
-      activity TEXT NOT NULL,
-      source TEXT NOT NULL
-    )
-  `);
-});
+// Генерация ID заявки (короткий и уникальный)
+function makeId() {
+  // например: 20260206-9f3a2c
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const rand = crypto.randomBytes(3).toString("hex");
+  return `${y}${m}${day}-${rand}`;
+}
 
 // ===== Routes =====
 app.get("/health", (req, res) => res.send("ok"));
@@ -95,7 +94,6 @@ app.post("/api/apply", async (req, res) => {
     if (!initData)
       return res.status(400).json({ ok: false, error: "initData required" });
 
-    // Проверяем подпись Telegram
     const v = verifyTelegramWebAppInitData(initData, BOT_TOKEN);
     if (!v.ok) return res.status(401).json({ ok: false, error: v.error });
 
@@ -141,57 +139,50 @@ app.post("/api/apply", async (req, res) => {
       .trim();
 
     const createdAt = new Date().toISOString();
+    const appId = makeId();
 
-    // Сохраняем в БД (sqlite3 работает через callback)
-    db.run(
-      `
-      INSERT INTO applications
-      (created_at, tg_user_id, tg_username, tg_name, nickname, age, activity, source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-      [createdAt, tgUserId, tgUsername, tgName, nick, years, act, src],
-      async function (err) {
-        if (err) {
-          console.error("DB error:", err);
-          return res.status(500).json({ ok: false, error: "DB error" });
-        }
+    const record = {
+      id: appId,
+      created_at: createdAt,
+      tg_user_id: tgUserId,
+      tg_username: tgUsername,
+      tg_name: tgName,
+      nickname: nick,
+      age: years,
+      activity: act,
+      source: src,
+    };
 
-        const appId = this.lastID;
+    // Сохраняем строкой JSON (JSONL формат)
+    await fsp.appendFile(APPS_FILE, JSON.stringify(record) + "\n", "utf8");
 
-        // Уведомление админу
-        const text =
-          `📝 Новая заявка #${appId}\n` +
-          `TG: ${tgName || "Без имени"} ${
-            tgUsername ? "(" + tgUsername + ")" : ""
-          } [id:${tgUserId}]\n` +
-          `Ник: ${nick}\n` +
-          `Возраст: ${years}\n` +
-          `Чем займётся: ${act}\n` +
-          `Откуда узнал: ${src}\n` +
-          `Время: ${createdAt}`;
+    // Уведомление админу
+    const text =
+      `📝 Новая заявка #${appId}\n` +
+      `TG: ${tgName || "Без имени"} ${tgUsername ? "(" + tgUsername + ")" : ""} [id:${tgUserId}]\n` +
+      `Ник: ${nick}\n` +
+      `Возраст: ${years}\n` +
+      `Чем займётся: ${act}\n` +
+      `Откуда узнал: ${src}\n` +
+      `Время: ${createdAt}`;
 
-        try {
-          await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              chat_id: ADMIN_CHAT_ID,
-              text,
-            }),
-          });
-        } catch (e) {
-          console.error("Failed to notify admin:", e);
-        }
+    try {
+      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: ADMIN_CHAT_ID, text }),
+      });
+    } catch (e) {
+      console.error("Failed to notify admin:", e);
+    }
 
-        return res.json({ ok: true, id: appId });
-      }
-    );
+    return res.json({ ok: true, id: appId });
   } catch (e) {
     console.error(e);
     return res.status(500).json({ ok: false, error: "Server error" });
   }
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
 });
