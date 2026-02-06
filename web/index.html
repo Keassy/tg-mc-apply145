@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Заявка на сервер</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; padding: 16px; }
+    label { display:block; margin-top: 12px; font-weight: 600; }
+    input, textarea { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; margin-top: 6px; }
+    textarea { min-height: 110px; }
+    button { margin-top: 16px; width: 100%; padding: 12px; font-size: 16px; }
+    .hint { color: #666; font-size: 13px; margin-top: 6px; }
+    .ok { color: #0a7; margin-top: 12px; }
+    .err { color: #c33; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h2>Заявка на Minecraft сервер</h2>
+  <div class="hint" id="who"></div>
+
+  <label>Никнейм</label>
+  <input id="nickname" placeholder="Например: Steve123" maxlength="16" />
+
+  <label>Сколько полных лет</label>
+  <input id="age" type="number" placeholder="Например: 18" />
+
+  <label>Чем планируете заниматься на сервере</label>
+  <textarea id="activity" placeholder="Строить, выживать, играть с друзьями..." maxlength="500"></textarea>
+
+  <label>Откуда узнали о сервере</label>
+  <input id="source" placeholder="Друзья / TikTok / Discord / YouTube..." maxlength="200" />
+
+  <button id="send">Отправить заявку</button>
+  <div id="msg"></div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    tg?.ready();
+
+    const who = document.getElementById("who");
+    const u = tg?.initDataUnsafe?.user;
+    who.textContent = u ? `Вы: ${u.first_name || ""} ${u.last_name || ""} ${u.username ? "(@" + u.username + ")" : ""}` : "";
+
+    // пока локально: backend на localhost
+    const API_BASE = "http://localhost:3000";
+
+    const msg = (text, cls) => {
+      const el = document.getElementById("msg");
+      el.className = cls;
+      el.textContent = text;
+    };
+
+    document.getElementById("send").onclick = async () => {
+      msg("", "");
+      const payload = {
+        initData: tg?.initData || "",
+        nickname: document.getElementById("nickname").value,
+        age: Number(document.getElementById("age").value),
+        activity: document.getElementById("activity").value,
+        source: document.getElementById("source").value
+      };
+
+      try {
+        const r = await fetch(`${API_BASE}/api/apply`, {
+          method: "POST",
+          headers: {"content-type":"application/json"},
+          body: JSON.stringify(payload)
+        });
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.error || "Ошибка");
+        msg(`✅ Заявка отправлена! Номер: #${j.id}`, "ok");
+      } catch (e) {
+        msg(`❌ ${e.message}`, "err");
+      }
+    };
+  </script>
+</body>
+</html>
