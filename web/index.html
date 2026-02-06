@@ -44,7 +44,7 @@
     who.textContent = u ? `Вы: ${u.first_name || ""} ${u.last_name || ""} ${u.username ? "(@" + u.username + ")" : ""}` : "";
 
     // пока локально: backend на localhost
-    const API_BASE = "http://localhost:3000";
+    const API_BASE = "https://tg-mc-apply145.onrender.com";
 
     const msg = (text, cls) => {
       const el = document.getElementById("msg");
