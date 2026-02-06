@@ -11,7 +11,7 @@ const bot = new Bot(BOT_TOKEN);
 bot.command("start", async (ctx) => {
   const kb = new InlineKeyboard().webApp(
     "📝 Подать заявку",
-    "http://localhost:3000" // ПОКА локально
+    "https://tg-mc-apply145.pages.dev/"
   );
 
   await ctx.reply(
